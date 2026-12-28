@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="de-CH">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FPV Battery Manager</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:980px;padding:4vw;background:#091319;color:#f3f8fa;font:16px system-ui;color-scheme:dark}
+header,section,article,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{color:#bcfa63;font-weight:800;letter-spacing:2px;font-size:13px;border-bottom:1px solid #304049;padding-bottom:18px}
+h1{font-size:clamp(30px,5vw,52px);letter-spacing:-.05em;margin:28px 0 20px}
+h2{font-size:20px;margin:26px 0 14px}small,label,p,footer{color:#adc0ca;font-size:14px}
+section{background:linear-gradient(110deg,#204847,#132931);border-radius:18px;padding:24px;display:grid;grid-template-columns:repeat(3,1fr)}
+strong{display:block;font:700 clamp(19px,4vw,36px) monospace;color:#c3ff78;margin-top:8px}
+article,dialog{background:#14232c;border:1px solid #2a3d48;border-radius:16px;padding:18px;margin-bottom:10px}
+article div{flex:1;min-width:145px;overflow-wrap:anywhere}small{display:block;margin-top:5px}
+button,input,select{font:inherit;border:1px solid #405461;border-radius:10px;background:#1c303b;padding:10px;color:inherit;max-width:100%}
+button{cursor:pointer;font-size:14px;font-weight:600}button:hover{border-color:#bcfa63}.primary{background:#bcfa63;color:#102017;border-color:transparent}
+dialog{margin:auto;width:min(420px,94vw);padding:24px}dialog::backdrop{background:#020a10bb}input,select{width:100%;margin:5px 0 14px;color:white}
+footer{margin-top:32px;border-top:1px solid #304049;padding-top:20px}
+aside{padding:24px;border:1px dashed #405461;border-radius:15px;text-align:center}
+@media(max-width:520px){section{padding:14px;gap:5px}small{font-size:12px}article{padding:12px;gap:8px}}
+</style>
+<header><span>◢◢ FPV / LOG</span><button id="add" class="primary">+ Akku hinzufügen</button></header>
+<h1>FPV Battery Manager</h1>
+<section><div>Akkus<strong id="count"></strong></div><div>Flüge<strong id="trips"></strong></div><div>Flugzeit<small>Std : Min : Sek</small><strong id="total" style="font-size:clamp(15px,3vw,30px)"></strong></div></section>
+<h2>Meine Akkus</h2><main></main>
+<h2>Flugbuch</h2><div id="log"></div>
+<footer>Nur in diesem Browser gespeichert.<div><button id="save">Backup</button> <button id="load">Import</button><input hidden type="file" id="file" accept=".json"></div></footer>
+<dialog><form><h2 id="heading"></h2>
+<div id="pack"><label>Akku-Name<input name="title" maxlength="60" placeholder="Meteor75 · Akku 01" required pattern=".*\S.*"></label>
+<label>Zellen<input name="cells" type="number" min="1" max="12" value="1" required></label>
+<label>Kapazität in mAh<input name="mah" type="number" min="1" max="100000" value="580" required></label>
+<label>Status<select name="status"><option>Unbekannt</option><option>Geladen</option><option>Geflogen</option><option>Lagerung</option><option>Ausgemustert</option></select></label></div>
+<div id="flight"><label>Datum<input name="day" type="date" required></label>
+<label>Minuten<input name="minutes" type="number" min="0" max="999" value="3" required></label>
+<label>Sekunden<input name="seconds" type="number" min="0" max="59" value="0" required></label>
+<label>Notiz<input name="note" maxlength="120" placeholder="Drohne, Flugstil, Ort …"></label></div>
+<button type="button" id="cancel">Abbrechen</button> <button class="primary">Speichern</button>
+</form></dialog>
+<script>
+'use strict';
+const $=q=>document.querySelector(q), form=$('form'), fields=form.elements, modal=$('dialog');
+const key='fpv-log-v1', pad=n=>String(n).padStart(2,'0');
+let packs=JSON.parse(localStorage.getItem(key)||'[]'), active, flying;
+function persist(){
+ try{localStorage.setItem(key,JSON.stringify(packs))}
+ catch{alert('Speichern fehlgeschlagen. Bitte Backup herunterladen.')}
+ render()
+}
+function row(parent,title,subtitle,actions){
+ const item=document.createElement('article'), info=document.createElement('div'), detail=document.createElement('small');
+ info.textContent=title;detail.textContent=subtitle;info.append(detail);item.append(info);
+ for(const [label,action] of actions){
+  const button=document.createElement('button');button.textContent=label;button.onclick=action;
+  if(label==='+ Flug')button.className='primary';
+  item.append(button)
+ }
+ $(parent).append(item)
+}
+function render(){
+ const flights=packs.flatMap(p=>p.flights.map(f=>({p,f}))).sort((a,b)=>b.f.day.localeCompare(a.f.day));
+ const time=flights.reduce((n,x)=>n+x.f.duration,0);
+ $('#count').textContent=packs.length;$('#trips').textContent=flights.length;
+ $('#total').textContent=[Math.floor(time/3600),Math.floor(time/60)%60,time%60].map(pad).join(':');
+ $('main').innerHTML=packs.length?'':'<aside>Lege deinen ersten Akku an.<p>Zum Beispiel einen 1S mit 580 mAh für den Meteor75.</p><button class="primary" onclick="edit()">+ Erster Akku</button></aside>';
+ $('#log').textContent=flights.length?'':'Noch keine Flüge erfasst.';
+ for(const p of packs){
+  const actions=[['Bearbeiten',()=>edit(p)],['Entfernen',()=>{if(confirm('Akku und alle zugehörigen Flüge löschen?')){packs.splice(packs.indexOf(p),1);persist()}}]];
+  if(p.status!=='Ausgemustert')actions.unshift(['+ Flug',()=>edit(p,true)]);
+  row('main',p.title,p.cells+'S · '+p.mah+' mAh · '+p.status+' · Flüge '+p.flights.length,actions)
+ }
+ for(const {p,f} of flights)row('#log',p.title+' · '+Math.floor(f.duration/60)+' min '+pad(f.duration%60)+' s',f.day.split('-').reverse().join('.')+'  '+f.note,[['Löschen',()=>{if(confirm('Flug löschen?')){p.flights.splice(p.flights.indexOf(f),1);persist()}}]])
+}
+function edit(p=null,flight=false){
+ active=p;flying=flight;form.reset();
+ for(const id of ['pack','flight']){
+  const block=$('#'+id);block.hidden=(id==='flight')!==flight;
+  block.querySelectorAll('input,select').forEach(el=>el.disabled=block.hidden)
+ }
+ $('#heading').textContent=flight?'Flug · '+p.title:p?'Akku bearbeiten':'Neuer Akku';
+ if(flight){
+  const now=new Date();fields.day.value=[now.getFullYear(),pad(now.getMonth()+1),pad(now.getDate())].join('-')
+ }else if(p)for(const k of ['title','mah','cells','status'])fields[k].value=p[k];
+ modal.showModal()
+}
+$('#add').onclick=()=>edit();$('#cancel').onclick=()=>modal.close();
+form.onsubmit=e=>{
+ e.preventDefault();const data=Object.fromEntries(new FormData(form));
+ if(flying){
+  const duration=60*data.minutes+Number(data.seconds);
+  if(!duration)return alert('Bitte eine Flugzeit eingeben.');
+  active.flights.unshift({day:data.day,duration,note:data.note});active.status='Geflogen'
+ }else{
+  data.title=data.title.trim();data.mah=Number(data.mah);data.cells=Number(data.cells);
+  if(active)Object.assign(active,data);else packs.push({...data,flights:[]})
+ }
+ modal.close();persist()
+};
+$('#save').onclick=()=>{
+ const link=document.createElement('a');link.download='fpv-backup.json';
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(packs)],{type:'application/json'}));
+ link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)
+};
+$('#load').onclick=()=>$('#file').click();
+$('#file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;e.target.value='';
+ try{
+  const valid=(n,max)=>Number.isInteger(n)&&n>0&&n<=max;
+  const list=JSON.parse(await file.text());
+  if(!Array.isArray(list)||!list.every(p=>typeof p.title==='string'&&p.title.trim()&&p.title.length<=60&&valid(p.cells,12)&&valid(p.mah,100000)&&
+   [...fields.status.options].some(o=>o.value===p.status)&&Array.isArray(p.flights)&&p.flights.every(f=>typeof f.day==='string'&&/^\d{4}-\d\d-\d\d$/.test(f.day)&&new Date(f.day).toISOString().startsWith(f.day)&&valid(f.duration,59999)&&typeof f.note==='string'&&f.note.length<=120)))throw Error();
+  if(confirm('Alle lokalen Daten durch dieses Backup ersetzen? Akkus im Backup: '+list.length)){packs=list;persist()}
+ }catch{alert('Ungültiges Backup.')}
+};
+render()
+</script>
+</html>
